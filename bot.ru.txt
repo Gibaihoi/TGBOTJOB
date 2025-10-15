@@ -1,0 +1,86 @@
+import os
+from aiogram import Bot, Dispatcher, types
+from aiogram.filters import Command
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.utils import executor
+from dotenv import load_dotenv
+
+# Загружаем токен
+load_dotenv()
+TOKEN = os.getenv("BOT_TOKEN")
+
+# ID разрешённого пользователя
+ALLOWED_USER_ID = 752892419
+
+bot = Bot(token=TOKEN)
+dp = Dispatcher(bot)
+
+# Хранилище задач в памяти
+tasks = {}
+
+@dp.message_handler(Command("start"))
+async def start(message: types.Message):
+    if message.from_user.id != ALLOWED_USER_ID:
+        await message.answer("❌ У вас нет доступа к этому боту.")
+        return
+
+    await message.answer("👋 Привет, Георгий! Я твой личный бот для постановки задач.\n"
+                         "Используй /new, чтобы добавить задачу.")
+
+@dp.message_handler(Command("new"))
+async def new_task(message: types.Message):
+    if message.from_user.id != ALLOWED_USER_ID:
+        await message.answer("❌ У вас нет доступа к этому боту.")
+        return
+
+    await message.answer("✏️ Введите текст новой задачи:")
+
+@dp.message_handler(lambda msg: msg.reply_to_message and "Введите текст новой задачи" in msg.reply_to_message.text)
+async def save_task(message: types.Message):
+    if message.from_user.id != ALLOWED_USER_ID:
+        return
+
+    task_text = message.text
+    user_id = message.from_user.id
+    tasks[user_id] = {"text": task_text, "status": "в работе"}
+
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="✅ Выполнено", callback_data="done"),
+         InlineKeyboardButton(text="⏰ Отложить", callback_data="later")]
+    ])
+
+    await message.answer(f"Новая задача:\n\n📋 {task_text}", reply_markup=keyboard)
+
+@dp.callback_query_handler(lambda c: c.data in ["done", "later"])
+async def process_callback(callback: types.CallbackQuery):
+    user_id = callback.from_user.id
+    if user_id != ALLOWED_USER_ID:
+        await callback.answer("Нет доступа.")
+        return
+
+    if user_id not in tasks:
+        await callback.answer("Нет активной задачи.")
+        return
+
+    if callback.data == "done":
+        tasks[user_id]["status"] = "выполнено"
+        await callback.message.edit_text(f"✅ Задача выполнена!\n\n📋 {tasks[user_id]['text']}")
+    else:
+        tasks[user_id]["status"] = "отложено"
+        await callback.message.edit_text(f"⏰ Задача отложена.\n\n📋 {tasks[user_id]['text']}")
+
+@dp.message_handler(Command("stats"))
+async def stats(message: types.Message):
+    if message.from_user.id != ALLOWED_USER_ID:
+        await message.answer("❌ Нет доступа.")
+        return
+
+    user_id = message.from_user.id
+    user_tasks = tasks.get(user_id)
+    if not user_tasks:
+        await message.answer("📭 У вас нет задач.")
+        return
+    await message.answer(f"📊 Статус последней задачи: {user_tasks['status']}")
+
+if __name__ == "__main__":
+    executor.start_polling(dp, skip_updates=True)
